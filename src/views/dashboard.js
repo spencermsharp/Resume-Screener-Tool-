@@ -1,13 +1,27 @@
 // ── DASHBOARD VIEW ────────────────────────────────────────────────────────────
-import { Profiles, Candidates, Settings, Stages, AIConfig } from '../data/db.js';
-import { el, esc } from '../utils.js';
-import { isAdmin, currentUser } from '../auth/auth.js';
+import { Profiles, Candidates, Settings, Stages, AIConfig, Companies } from '../data/db.js';
+import { el, esc, fmtDate, daysBetween, daysOpenLabel, scoreClass } from '../utils.js';
+import { isAdmin, currentUser, Users } from '../auth/auth.js';
 import { checkAIHealth } from '../data/screener.js';
 
 // Selected efficiency date range (session-scoped): '30'|'90'|'180'|'365'|'all'|'custom'.
 let dashRange = '90';
 let dashCustomStart = '';   // 'YYYY-MM-DD'
 let dashCustomEnd = '';     // 'YYYY-MM-DD'
+// "By job posting" table state (session-scoped).
+let dashPosFilter = 'open';                          // 'open' | 'archived' | 'all'
+let dashPosSort = { key: 'candidates', dir: -1 };    // dir: 1 asc, -1 desc
+
+// Staffing positions point at a client via companyId; internal ones store the name.
+export function companyName(p) {
+  if ((p.workspace || 'internal') === 'staffing') return Companies.name(p.companyId) || '—';
+  return p.company || '—';
+}
+function ownerName(p) {
+  if (!p.ownerId) return '—';
+  const u = Users.all().find(x => x.id === p.ownerId);
+  return u ? (u.name || u.username) : '—';
+}
 
 export function renderDashboard(navigate) {
   const ws = Settings.workspace();
@@ -131,6 +145,12 @@ export function renderDashboard(navigate) {
   );
   wrap.appendChild(eff);
 
+  // ── By job posting ────────────────────────────────────────────────────────
+  const rangeLabel = !hasWindow ? 'All time'
+    : dashRange === 'custom' ? `${dashCustomStart} – ${dashCustomEnd}`
+    : rangeSel.options[rangeSel.selectedIndex].text;
+  wrap.appendChild(renderByPosting(profiles, hasWindow ? { start: curStart, end: curEnd } : {}, rangeLabel, navigate));
+
   // ── Pipeline funnel (company-wide) ────────────────────────────────────────
   const funnelCard = el('div', { class: 'card' });
   funnelCard.appendChild(el('div', { class: 'card-header' }, el('h2', {}, 'Pipeline funnel')));
@@ -172,7 +192,7 @@ export function renderDashboard(navigate) {
     table.innerHTML = `<thead><tr><th>Position</th><th>Company</th><th>In the running</th><th>Days open</th></tr></thead>`;
     const tb = el('tbody');
     attention.forEach(({ p, inRunning, days }) => {
-      const co = ws === 'staffing' ? '—' : (p.company || '—');
+      const co = companyName(p);
       const tr = el('tr', { style: 'cursor:pointer', onclick: () => navigate('results', p.id) });
       tr.innerHTML = `
         <td><strong>${esc(p.role)}</strong></td>
@@ -187,6 +207,212 @@ export function renderDashboard(navigate) {
   }
 
   return wrap;
+}
+
+// ── By job posting ────────────────────────────────────────────────────────────
+// Per-position metrics (no DOM). `win` = { start, end } in ms epoch, filtering
+// candidates by when they were screened (createdAt) exactly like the Hiring
+// efficiency section; omit for all time. Only scored candidates (c.result) count.
+// Screen → interview uses the same rule as the company-wide KPI: the candidate's
+// stageHistory has an 'interview'-kind stage.
+export function positionMetrics(profiles, win = {}) {
+  const start = win.start != null ? win.start : null;
+  const end = win.end != null ? win.end : null;
+  const kinds = {};
+  Stages.all().forEach(s => { kinds[s.id] = s.kind; });
+  const byProfile = {};
+  Candidates.all().forEach(c => { (byProfile[c.profileId] || (byProfile[c.profileId] = [])).push(c); });
+  const inWin = c => {
+    if (start == null) return true;
+    const t = new Date(c.createdAt).getTime();
+    return t >= start && (end == null || t <= end);
+  };
+  return profiles.map(p => {
+    const all = byProfile[p.id] || [];
+    const cands = all.filter(c => c.result && inWin(c));
+    const kindIs = k => cands.filter(c => kinds[c.stage] === k).length;
+    const scores = cands.map(c => c.result.score || 0);
+    const threshold = p.threshold != null && p.threshold !== '' ? Number(p.threshold) : 60;
+    const interviewed = cands.filter(c => (c.stageHistory || []).some(h => kinds[h.stage] === 'interview')).length;
+    let last = null;
+    all.forEach(c => {
+      [c.createdAt, ...(c.stageHistory || []).map(h => h.at)].forEach(at => {
+        const t = new Date(at).getTime();
+        if (!isNaN(t) && (last == null || t > last)) last = t;
+      });
+    });
+    const archived = p.status === 'archived';
+    const opened = p.openedAt || p.createdAt;
+    return {
+      p,
+      id: p.id,
+      role: p.role || '',
+      company: companyName(p),
+      owner: ownerName(p),
+      archived,
+      urgent: p.priority === 'urgent',
+      opened,
+      archivedAt: p.archivedAt || null,
+      daysOpen: daysBetween(opened, archived && p.archivedAt ? new Date(p.archivedAt) : new Date()),
+      candidates: cands.length,
+      running: cands.filter(c => { const k = kinds[c.stage]; return k !== 'reject' && k !== 'parked' && k !== 'hired'; }).length,
+      interview: kindIs('interview'),
+      offer: kindIs('offer'),
+      hired: kindIs('hired'),
+      rejected: kindIs('reject'),
+      futureFit: cands.filter(c => c.stage === 'future_fit').length,
+      scoreSum: scores.reduce((a, b) => a + b, 0),
+      avg: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null,
+      above: scores.filter(s => s >= threshold).length,
+      interviewed,
+      conv: cands.length ? Math.round(interviewed / cands.length * 100) : null,
+      last,
+    };
+  });
+}
+// Totals across rows (averages/rates weighted by candidate count).
+export function positionTotals(rows) {
+  const sum = k => rows.reduce((a, r) => a + r[k], 0);
+  const n = sum('candidates');
+  return {
+    positions: rows.length,
+    candidates: n, running: sum('running'), interview: sum('interview'), offer: sum('offer'),
+    hired: sum('hired'), rejected: sum('rejected'), futureFit: sum('futureFit'), above: sum('above'),
+    interviewed: sum('interviewed'),
+    avg: n ? Math.round(sum('scoreSum') / n) : null,
+    conv: n ? Math.round(sum('interviewed') / n * 100) : null,
+    last: rows.reduce((m, r) => (r.last != null && (m == null || r.last > m) ? r.last : m), null),
+  };
+}
+function lastActivityLabel(t) {
+  if (t == null) return '—';
+  const d = daysBetween(new Date(t).toISOString());
+  if (d <= 0) return 'today';
+  if (d === 1) return '1 day ago';
+  if (d <= 30) return `${d} days ago`;
+  return fmtDate(new Date(t).toISOString());
+}
+
+// Numeric columns: [key, short header, full meaning (tooltip)]. Position,
+// company and owner share the first column (see renderByPosting).
+const POS_COLS = [
+  ['daysOpen', 'Days open', 'Days open (or archive date)'],
+  ['candidates', 'Cands', 'Candidates screened'],
+  ['running', 'Running', 'In the running'],
+  ['interview', 'Interviews', 'Currently in interviews'],
+  ['offer', 'Offers', 'Currently at offer'],
+  ['hired', 'Hired', 'Hired'],
+  ['rejected', 'Rejected', 'Rejected'],
+  ['futureFit', 'Future Fit', 'Parked as Future Fit'],
+  ['avg', 'Avg', 'Average AI score'],
+  ['above', '≥\u00a0Thr.', 'Scored at or above the position threshold'],
+  ['conv', 'Scr→Int', 'Screen → interview conversion (% of screened who reached an interview)'],
+  ['last', 'Last activity', 'Last activity (newest screen or stage change)'],
+];
+
+function renderByPosting(profiles, win, rangeLabel, navigate) {
+  const card = el('div', { class: 'card' });
+  const allRows = positionMetrics(profiles, win);
+
+  const header = el('div', { class: 'card-header', style: 'flex-wrap:wrap;gap:10px' });
+  const titleBox = el('div');
+  titleBox.appendChild(el('h2', {}, 'By job posting'));
+  titleBox.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' },
+    `Candidates screened in the Hiring efficiency range (${rangeLabel}). Click a row to open the position.`));
+  const toggles = el('div', { style: 'display:flex;gap:6px' });
+  header.append(titleBox, toggles);
+  card.appendChild(header);
+
+  const body = el('div', { class: 'pos-scroll' });
+  card.appendChild(body);
+
+  const draw = () => {
+    toggles.innerHTML = '';
+    [['open', 'Open'], ['archived', 'Archived'], ['all', 'All']].forEach(([v, l]) => {
+      toggles.appendChild(el('button', {
+        class: `btn btn-sm${dashPosFilter === v ? ' btn-primary' : ''}`,
+        onclick: () => { dashPosFilter = v; draw(); },
+      }, l));
+    });
+
+    const rows = allRows.filter(r => dashPosFilter === 'all' || (dashPosFilter === 'archived' ? r.archived : !r.archived));
+    body.innerHTML = '';
+    if (!rows.length) {
+      const label = dashPosFilter === 'all' ? '' : `${dashPosFilter} `;
+      body.appendChild(el('div', { class: 'muted', style: 'padding:16px 0;text-align:center' }, `No ${label}positions in this workspace.`));
+      return;
+    }
+    const { key, dir } = dashPosSort;
+    const val = r => {
+      const v = r[key];
+      if (typeof v === 'string') return v.toLowerCase();
+      return v == null ? -Infinity : v;
+    };
+    rows.sort((a, b) => {
+      const x = val(a), y = val(b);
+      const c = x < y ? -1 : x > y ? 1 : 0;
+      return (c * dir) || (b.candidates - a.candidates) || a.role.localeCompare(b.role);
+    });
+
+    const table = el('table', { class: 'pos-table' });
+    const thead = el('thead');
+    const htr = el('tr');
+    const sortBy = (k, numeric) => {
+      dashPosSort = k === key ? { key: k, dir: -dir } : { key: k, dir: numeric ? -1 : 1 };
+      draw();
+    };
+    const arrowFor = k => k === key ? (dir === 1 ? '\u00a0▲' : '\u00a0▼') : '';
+    // First column: sort by position, company or owner.
+    const posTh = el('th', { class: 'pos-col' });
+    [['role', 'Position'], ['company', 'Company'], ['owner', 'Owner']].forEach(([k, label], i) => {
+      if (i) posTh.appendChild(document.createTextNode(' · '));
+      posTh.appendChild(el('span', { class: 'pos-sort', title: 'Sort by ' + label.toLowerCase(), onclick: () => sortBy(k, false) }, label + arrowFor(k)));
+    });
+    htr.appendChild(posTh);
+    POS_COLS.forEach(([k, label, full]) => {
+      htr.appendChild(el('th', {
+        class: 'pos-num pos-sort',
+        title: `${full} — click to sort`,
+        onclick: () => sortBy(k, true),
+      }, label + arrowFor(k)));
+    });
+    thead.appendChild(htr);
+    table.appendChild(thead);
+
+    const num = n => `<td class="pos-num mono">${n}</td>`;
+    const chip = v => v == null ? '<span class="muted">—</span>' : `<span class="score-chip ${scoreClass(v)}">${v}</span>`;
+    const tb = el('tbody');
+    rows.forEach(r => {
+      const tr = el('tr', { style: 'cursor:pointer', onclick: () => navigate('results', r.id) });
+      const badges = (r.urgent ? ' <span class="badge badge-red">Urgent</span>' : '')
+        + (r.archived ? ' <span class="badge badge-gray">Archived</span>' : '');
+      const timing = r.archived ? `<span class="muted">archived ${esc(fmtDate(r.archivedAt))}</span>` : esc(daysOpenLabel(r.opened));
+      tr.innerHTML = `
+        <td class="pos-col"><strong>${esc(r.role)}</strong>${badges}
+          <div class="pos-sub muted">${esc(r.company)} · ${esc(r.owner)}</div></td>
+        <td class="pos-num mono">${timing}</td>
+        ${num(r.candidates)}${num(r.running)}${num(r.interview)}${num(r.offer)}${num(r.hired)}${num(r.rejected)}${num(r.futureFit)}
+        <td class="pos-num">${chip(r.avg)}</td>
+        ${num(r.above)}
+        ${num(r.conv == null ? '—' : r.conv + '%')}
+        <td class="pos-num muted">${esc(lastActivityLabel(r.last))}</td>`;
+      tb.appendChild(tr);
+    });
+    const t = positionTotals(rows);
+    const tot = el('tr', { class: 'pos-total' });
+    tot.innerHTML = `
+      <td class="pos-col">Total (${t.positions} position${t.positions === 1 ? '' : 's'})</td><td></td>
+      ${num(t.candidates)}${num(t.running)}${num(t.interview)}${num(t.offer)}${num(t.hired)}${num(t.rejected)}${num(t.futureFit)}
+      <td class="pos-num">${chip(t.avg)}</td>
+      ${num(t.above)}
+      ${num(t.conv == null ? '—' : t.conv + '%')}
+      <td class="pos-num muted">${esc(lastActivityLabel(t.last))}</td>`;
+    tb.appendChild(tot);
+    table.appendChild(tb);
+    body.appendChild(table);
+  };
+  draw();
+  return card;
 }
 
 // Renders the AI banner from the server's readiness status. The key lives in

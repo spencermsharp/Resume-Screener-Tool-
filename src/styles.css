@@ -243,6 +243,26 @@ h3 { font-size: 14px; font-weight: 600; }
 .ws-btn:hover { color: var(--text); }
 .ws-btn.active { background: var(--accent); color: #fff; }
 
+/* ── TOPBAR BUTTONS ──────────────────────────────────────────────────────── */
+/* The topbar is navy in both themes, so ghost buttons there use light text. */
+.topbar .btn-ghost { background: transparent; color: #fff; border-color: rgba(255,255,255,0.3); }
+.topbar .btn-ghost:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.55); }
+
+/* ── BY JOB POSTING TABLE ────────────────────────────────────────────────── */
+/* Fits without horizontal scroll at ≥1100px; scrolls only as a narrow fallback. */
+.pos-scroll { overflow-x: auto; }
+.pos-table th, .pos-table td { padding: 8px 6px; }
+.pos-table th:first-child, .pos-table td:first-child { padding-left: 12px; }
+.pos-table th:last-child, .pos-table td:last-child { padding-right: 12px; }
+.pos-table .pos-col { min-width: 180px; white-space: normal; overflow-wrap: anywhere; }
+.pos-table .pos-num { text-align: right; white-space: nowrap; }
+.pos-table th.pos-num { white-space: normal; letter-spacing: .02em; line-height: 1.25; vertical-align: bottom; }
+.pos-table .pos-sort { cursor: pointer; user-select: none; }
+.pos-table span.pos-sort:hover, .pos-table th.pos-sort:hover { color: var(--text); }
+.pos-table .pos-sub { font-size: 12px; margin-top: 2px; }
+.pos-table .pos-total td { font-weight: 700; }
+@media (max-width: 1099px) { .pos-table { min-width: 1000px; } }
+
 /* ── TABLE HELPERS ───────────────────────────────────────────────────────── */
 .mono { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
 .text-green { color: var(--green); }
