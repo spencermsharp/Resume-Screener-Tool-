@@ -198,7 +198,7 @@ function buildExplanation({ profile, score, matched, missing, missedRequired, ye
  */
 
 // Build the system prompt — responsible-use rules + strict-JSON contract.
-function buildSystemPrompt() {
+export function buildSystemPrompt() {
   return [
     'You are a first-level resume screener for a hiring team.',
     'Score how well the RESUME meets the JOB CRITERIA provided.',
@@ -243,7 +243,7 @@ function buildSystemPrompt() {
 }
 
 // Build the user prompt — the FULL profile (all criteria) + the resume text.
-function buildUserPrompt(resumeText, profile) {
+export function buildUserPrompt(resumeText, profile) {
   const criteria = (profile.criteria || []).map((c, i) => ({
     n: i + 1,
     label: c.label,
@@ -276,7 +276,7 @@ function buildUserPrompt(resumeText, profile) {
 }
 
 // Pull a JSON object out of the model text (tolerates stray prose/fences).
-function parseModelJson(text) {
+export function parseModelJson(text) {
   let t = String(text).trim();
   const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fence) t = fence[1].trim();
@@ -291,7 +291,7 @@ function parseModelJson(text) {
 // weights/required flags are always correct and every criterion is accounted
 // for — even if the model's label text drifted slightly. This keeps the result
 // consistent for any role/criterion (not tied to any specific skill).
-function normalizeResult(raw, resumeText, profile) {
+export function normalizeResult(raw, resumeText, profile) {
   const clampScore = Math.max(0, Math.min(100, Math.round(Number(raw.score) || 0)));
   const yearsFound = Number.isFinite(Number(raw.yearsFound)) && Number(raw.yearsFound) > 0
     ? Number(raw.yearsFound)
@@ -338,12 +338,12 @@ function aiExplanation(raw) {
 }
 
 export async function screenWithAI(resumeText, profile) {
-  const ai = AIConfig.get();
+  // No model is sent: the 'screen' function picks it (ANTHROPIC_MODEL or its
+  // default), so a stale model saved in ai_config can never break screening.
   const body = {
     system: buildSystemPrompt(),
     user: buildUserPrompt(resumeText, profile),
   };
-  if (ai.model) body.model = ai.model;
 
   // Call the Supabase Edge Function 'screen' via REST (key stays server-side).
   const { getConfig, isConfigured } = await import('../auth/supabaseClient.js');

@@ -32,9 +32,12 @@ def screen(system_prompt: str, user_prompt: str, model: str | None = None) -> st
     model = model or config.ANTHROPIC_MODEL
     payload = json.dumps({
         "model": model,
-        "max_tokens": 1500,
+        "max_tokens": 8000,
         "system": system_prompt,
         "messages": [{"role": "user", "content": user_prompt}],
+        # Sonnet 5.5: no up-front thinking, medium effort (classification work).
+        "thinking": {"type": "between_tools"},
+        "output_config": {"effort": "medium"},
     }).encode("utf-8")
 
     request = urllib.request.Request(
@@ -57,6 +60,13 @@ def screen(system_prompt: str, user_prompt: str, model: str | None = None) -> st
     except urllib.error.URLError as e:
         raise AnthropicError(f"Could not reach Anthropic API: {e.reason}")
 
+    stop_reason = body.get("stop_reason")
+    if stop_reason == "refusal":
+        raise AnthropicError("Claude declined to score this resume (refusal).")
+    if stop_reason == "max_tokens":
+        raise AnthropicError("Claude ran out of output tokens.")
+
+    # Responses may include thinking blocks; only text blocks carry the answer.
     parts = [b.get("text", "") for b in body.get("content", []) if b.get("type") == "text"]
     text = "".join(parts).strip()
     if not text:

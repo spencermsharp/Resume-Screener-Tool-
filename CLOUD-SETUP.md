@@ -55,7 +55,7 @@ From then on, add everyone else **inside the app** (Team tab).
    - `SUPABASE_URL` = your Project URL
    - `SUPABASE_ANON_KEY` = your anon public key
    - `SECRET_KEY` = any long random string
-   - (`ANTHROPIC_MODEL` optional; defaults to `claude-sonnet-4-5`)
+   - (`ANTHROPIC_MODEL` optional; defaults to `claude-sonnet-5-5`)
    - `PORT` is provided by Railway automatically.
 5. Deploy. Open the generated URL → you'll see the **login screen**.
 6. Sign in as `spencermsharp@gmail.com`. The **Team** tab appears (admin only) —

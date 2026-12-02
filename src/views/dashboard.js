@@ -419,7 +419,7 @@ function renderByPosting(profiles, win, rangeLabel, navigate) {
 // the server environment (.env in dev, host secrets in prod) — the browser only
 // learns whether AI is READY, never the key itself.
 async function renderAIBanner(banner, navigate) {
-  const model = 'claude-sonnet-4-5';
+  const model = 'claude-sonnet-5-5';
   // AI runs through the Supabase 'screen' Edge Function, so it's available
   // whenever Supabase is configured.
   const { isConfigured } = await import('../auth/supabaseClient.js');
@@ -459,7 +459,7 @@ async function renderAIBanner(banner, navigate) {
     msg.innerHTML = `⚠️ AI screening is <strong>ON</strong> but <strong>NOT working</strong> — resumes are being scored with the rules engine. Reason: ${esc(health.reason)}`;
   } else {
     msg.innerHTML = ai.enabled
-      ? `🤖 AI screening is <strong>ON</strong>${scope} (Claude ${esc(ai.model || model)}). Falls back to rules on any error.`
+      ? `🤖 AI screening is <strong>ON</strong>${scope} (Claude ${esc(model)}). Falls back to rules on any error.`
       : `📏 AI screening is <strong>OFF</strong>${scope} — resumes are scored with the rules engine.`;
   }
   if (!ai.enabled && admin && health && !health.ok) {
@@ -485,7 +485,7 @@ async function renderAIBanner(banner, navigate) {
     onclick: () => {
       const cur = AIConfig.get();
       const u = currentUser();
-      AIConfig.set({ enabled: !cur.enabled, model: cur.model || model }, u ? u.name : '');
+      AIConfig.set({ enabled: !cur.enabled, model }, u ? u.name : '');
       navigate('dashboard');
     },
   }, ai.enabled ? 'Turn AI off for everyone' : 'Turn AI on for everyone');

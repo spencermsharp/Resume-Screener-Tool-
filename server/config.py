@@ -31,7 +31,7 @@ class Config:
 
     # ── Anthropic ────────────────────────────────────────────────────────────
     ANTHROPIC_API_KEY: Optional[str] = os.environ.get("ANTHROPIC_API_KEY")
-    ANTHROPIC_MODEL: str = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+    ANTHROPIC_MODEL: str = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5")
     ANTHROPIC_URL: str = "https://api.anthropic.com/v1/messages"
     ANTHROPIC_VERSION: str = "2023-06-01"
 

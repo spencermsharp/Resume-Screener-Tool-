@@ -5,14 +5,19 @@
 // as a pure static site (same model as the other tools).
 //
 // Health check: POST {health:true} → always HTTP 200 with {ok, model?, reason?}.
-// Uses GET /v1/models (free, no tokens) to confirm the key is accepted.
+// Uses GET /v1/models/{MODEL} (free, no tokens) to confirm the key is accepted
+// AND the configured model still exists (catches retired models).
 // ============================================================
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
-const ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models?limit=1";
+const ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models";
 const ANTHROPIC_VERSION = "2023-06-01";
-const MODEL = Deno.env.get("ANTHROPIC_MODEL") || "claude-sonnet-4-5";
-// Only these models may be requested by the browser; anything else uses MODEL.
-const ALLOWED_MODELS = new Set([MODEL, "claude-sonnet-4-5"]);
+const MODEL = Deno.env.get("ANTHROPIC_MODEL") || "claude-sonnet-5-5";
+// Only these models may be requested by the browser; anything else (e.g. a
+// stale 'claude-sonnet-4-5' saved in ai_config) is ignored and MODEL is used.
+const ALLOWED_MODELS = new Set([MODEL, "claude-sonnet-5-5"]);
+// Screening is classification/extraction: medium effort, no up-front thinking.
+const EFFORT = "medium";
+const MAX_TOKENS = 8000;
 const MAX_USER_CHARS = 60000;
 const MAX_SYSTEM_CHARS = 8000;
 
@@ -29,7 +34,7 @@ function json(body: unknown, status = 200) {
 async function health(key: string | undefined) {
   if (!key) return json({ ok: false, reason: "ANTHROPIC_API_KEY is not set on the function." });
   try {
-    const resp = await fetch(ANTHROPIC_MODELS_URL, {
+    const resp = await fetch(`${ANTHROPIC_MODELS_URL}/${encodeURIComponent(MODEL)}`, {
       method: "GET",
       headers: { "x-api-key": key, "anthropic-version": ANTHROPIC_VERSION },
     });
@@ -37,6 +42,9 @@ async function health(key: string | undefined) {
     if (resp.status === 200) return json({ ok: true, model: MODEL });
     if (resp.status === 401 || resp.status === 403) {
       return json({ ok: false, reason: "Anthropic rejected the API key (invalid or expired)." });
+    }
+    if (resp.status === 404) {
+      return json({ ok: false, reason: `Model ${MODEL} is not available (retired or wrong id).` });
     }
     return json({ ok: false, reason: `Anthropic returned ${resp.status}` });
   } catch (e) {
@@ -63,13 +71,23 @@ Deno.serve(async (req) => {
     const resp = await fetch(ANTHROPIC_URL, {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": ANTHROPIC_VERSION },
-      body: JSON.stringify({ model, max_tokens: 1500, system, messages: [{ role: "user", content: user }] }),
+      body: JSON.stringify({
+        model,
+        max_tokens: MAX_TOKENS,
+        system,
+        messages: [{ role: "user", content: user }],
+        thinking: { type: "between_tools" },
+        output_config: { effort: EFFORT },
+      }),
     });
     if (!resp.ok) {
       const detail = await resp.text();
       return json({ error: `Anthropic error ${resp.status}: ${detail.slice(0, 400)}` }, 502);
     }
     const data = await resp.json();
+    if (data.stop_reason === "refusal") return json({ error: "Claude declined to score this resume (refusal)." }, 502);
+    if (data.stop_reason === "max_tokens") return json({ error: "Claude ran out of output tokens." }, 502);
+    // Responses may include thinking blocks; only text blocks carry the answer.
     const text = (data.content || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
     if (!text) return json({ error: "Empty response from Anthropic." }, 502);
     return json({ text, model });
