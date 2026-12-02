@@ -9,7 +9,7 @@
  * Roles: 'admin' | 'user'. Admin's only extra power is managing users.
  */
 import { getConfig, isConfigured, loadConfig } from './supabaseClient.js';
-import { sanitizeForDb } from '../data/sbRest.js';
+import { sanitizeForDb, sbSelect } from '../data/sbRest.js';
 import { enqueueInsert } from '../data/writeQueue.js';
 import { AUDIT_TABLE, auditRow, safeUser } from '../data/audit.js';
 
@@ -53,14 +53,10 @@ function headers() {
     Prefer: 'resolution=merge-duplicates',
   };
 }
+// Paged read (PostgREST caps responses at 1000 rows); null on any failure.
 async function sbSelectUsers() {
-  if (!isConfigured()) return null;
-  const { supabaseUrl } = getConfig();
-  try {
-    const r = await fetch(`${supabaseUrl}/rest/v1/app_users?select=*`, { headers: headers() });
-    if (!r.ok) return null;
-    return await r.json();
-  } catch { return null; }
+  const rows = await sbSelect('app_users');
+  return Array.isArray(rows) ? rows : null;
 }
 async function sbUpsertUser(u) {
   if (!isConfigured()) return;

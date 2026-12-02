@@ -25,15 +25,25 @@ export const TABLE_MISSING = Symbol('table_missing');
 // Select all rows from a table. Returns an array on success, TABLE_MISSING if
 // the table doesn't exist (404), or null on any other failure (so callers never
 // overwrite local data with a partial/failed read).
+// PostgREST caps each response at 1000 rows, so this pages through the whole
+// table in a stable order; if ANY page fails the whole read returns null.
+const PAGE_SIZE = 1000;
 export async function sbSelect(table) {
   if (!isConfigured()) return null;
   const { supabaseUrl } = getConfig();
+  const order = table === 'app_kv' ? 'key.asc' : 'id.asc';
+  const all = [];
   try {
-    const r = await fetch(`${supabaseUrl}/rest/v1/${table}?select=*`, { headers: headers() });
-    if (r.status === 404) { console.warn(`[sb] table '${table}' not found (run the schema)`); return TABLE_MISSING; }
-    if (!r.ok) { console.error(`[sb] select ${table} failed ${r.status}`); return null; }
-    const rows = await r.json();
-    return Array.isArray(rows) ? rows : null;
+    for (let offset = 0; ; offset += PAGE_SIZE) {
+      const url = `${supabaseUrl}/rest/v1/${table}?select=*&order=${order}&limit=${PAGE_SIZE}&offset=${offset}`;
+      const r = await fetch(url, { headers: headers() });
+      if (r.status === 404) { console.warn(`[sb] table '${table}' not found (run the schema)`); return TABLE_MISSING; }
+      if (!r.ok) { console.error(`[sb] select ${table} failed ${r.status}`); return null; }
+      const rows = await r.json();
+      if (!Array.isArray(rows)) return null;
+      all.push(...rows);
+      if (rows.length < PAGE_SIZE) return all;
+    }
   } catch (e) { console.error(`[sb] select ${table} error`, e); return null; }
 }
 
